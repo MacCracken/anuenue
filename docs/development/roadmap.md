@@ -28,13 +28,15 @@ own output, pipe-decorators are pure filters on what passes through them.
 
 ## Where things stand
 
-**v1.5.2.** The v1.x contract — exit codes, output shape, capability surface —
+**v1.5.3.** The v1.x contract — exit codes, output shape, capability surface —
 has been frozen since GA and is unbroken; the flag set has only ever grown.
 v1.4.5 stripped the input's own colour codes on the colour routes (audit H-06);
 v1.5.0 added their counterpart, a producer-side no-colour span marked with an APC
 pair ([ADR 0006](../adr/0006-no-colour-spans.md)). v1.5.1 moved the toolchain to
 cyrius 6.7.18 and every dep to its latest tag, with stdout unchanged. v1.5.2
-made the three routes agree on the phase of an extender (V-11). Seven audits
+made the three routes agree on the phase of an extender (V-11). v1.5.3 moved the
+toolchain to cyrius 6.7.24 and every dep to its latest tag, and gave the agnos
+build Linux's rules for a file, a pipe and a wide animation. Seven audits
 have run, the latest the [v1.5.0 delta](../audit/2026-10-15-v150-delta.md), all
 with zero HIGH+ open. Next: v1.6.0, the pipe-decorator family, which waits on
 its trigger; swapping anuenue's SGR stand-in for darshana 1.4.0's scanner rides
@@ -96,9 +98,9 @@ on 2026-10-29. It rides along with whichever trigger cuts v1.6.0.
 anuenue proposed an input-side SGR scanner to darshana on 2026-10-15, shaped on
 its own stand-in (`_sgr_len` and `anuenue_sgr_strip` in `src/filter.cyr`, v1.4.5).
 darshana 1.4.0 shipped it as `tty_sgr_len(buf, s, n, max)` and
-`tty_sgr_strip_buf(buf, n, final, out_held)` (darshana ADR 0006), and v1.5.1 pins
-1.6.0, so both are in the bundle unused. This is the swap half of the sandhi
-pattern: proposal → swap → goldens unchanged.
+`tty_sgr_strip_buf(buf, n, final, out_held)` (darshana ADR 0006). Both have been
+in the bundle since v1.5.1 (darshana 1.6.0, now 1.8.1), unused. This is the swap
+half of the sandhi pattern: proposal → swap → goldens unchanged.
 
 - **Where darshana differs** (its ADR 0006): `max` is a parameter (anuenue
   passes 128); `tty_sgr_len` checks the byte at `s` is ESC; out-of-contract
@@ -174,22 +176,30 @@ Re-checked at every bump of the dep named.
 
 - **cmdit: `-p -9223372036854775808` is rejected while `i64::MAX` is accepted.**
   `_cmdit_parse_int` builds the positive magnitude and refuses the most-negative
-  i64 (the negate-MIN case). Unchanged in cmdit 1.5.0 (`_cmdit_parse_int`'s
-  body is identical to 1.4.0's), and nothing upstream tracks it — worth filing
-  at cmdit. Rejecting is the safe direction.
-- **cyrius: `CYRIUS_DCE=1` keeps the string literals of the code it removes.**
-  Filed 2026-10-29 as cyrius
-  `docs/development/issues/2026-10-29-anuenue-dce-keeps-literals-of-dead-code.md`,
-  with a three-program repro. It is most of v1.5.1's size step: bayan's Unicode
-  tables (307 252 B, global string literals) reach anuenue through agnostik's
-  deps sidecar, and DCE drops every function that reads them but not the data.
-  No consumer-side workaround: agnostik requires bayan. Binary size is tracked,
-  not capped, so this is recorded, not blocking. Re-check at each toolchain bump.
+  i64 (the negate-MIN case). Still so in cmdit 1.5.3, and nothing upstream
+  tracks it — worth filing at cmdit. Rejecting is the safe direction.
+- **cmdit: a command line of exactly 2 MiB is refused.** cmdit takes a length of
+  exactly 2 097 152 bytes for a cut one, as it was before cyrius 6.7.12; one byte
+  more or less parses whole. Measured at v1.5.3 (cyrius 6.7.24, cmdit 1.5.3). It
+  exits 1 and says why, so nothing is misread.
 - **darshana: `cyrius distlib` reports `tty_winsize` undefined on
   x86_64-windows / x86_64-macos / aarch64-macos.** A warning on every
-  `cyrius distlib` run, present from v1.4.0 through darshana 1.6.0. None of
+  `cyrius distlib` run, present from v1.4.0 through darshana 1.8.1. None of
   those is an anuenue target, and `dist/anuenue.cyr` exports only
   `src/hsv.cyr`.
+
+Closed at v1.5.3:
+
+- **darshana 1.8.0 needs cyrius 6.7.22 or later for an AGNOS build** (found by
+  darshana 1.8.0, 2026-12-24). Its AGNOS `tty_winsize` calls a stdlib wrapper
+  new in 6.7.22, so under the 6.7.18 pin that build failed with `undefined
+  function 'sys_chan_winsz'`. The pin moved to 6.7.24 together with darshana
+  1.8.1, and `scripts/agnos-check.sh` builds for AGNOS in CI.
+- **cyrius: `CYRIUS_DCE=1` kept the string literals of the code it removes** —
+  resolved in cyrius 6.7.21, which takes 93 200 B off anuenue's binary. The case
+  it was filed for had gone two releases earlier: from 6.7.19 `bayan` does not
+  include its Unicode tables (307 252 B, in the binary since v1.5.1). In all,
+  536 544 → 112 912 B.
 
 Closed at v1.5.1:
 
@@ -281,7 +291,7 @@ durable shape and the rationale.
 
 | Dep | Provides | Notes |
 |-----|----------|-------|
-| **darshana** | ANSI escape generation — `tty_fg_rgb_buf`, `tty_fg_256_buf`, `tty_sgr_buf`, `tty_sgr_reset_buf`, `tty_sgr_reset`, `tty_cursor_up` / `_hide` / `_show`, `tty_isatty` — and animation's exit-signal fd: `tty_open_signalfd` / `tty_read_signal` / `tty_close_signalfd` | API frozen since 1.0.0; all twelve symbols anuenue calls are frozen. anuenue never emits a raw escape and never touches a signalfd directly. |
+| **darshana** | ANSI escape generation — `tty_fg_rgb_buf`, `tty_fg_256_buf`, `tty_sgr_buf`, `tty_sgr_reset_buf`, `tty_sgr_reset`, `tty_cursor_up` / `_hide` / `_show`, `tty_isatty`, `tty_winsize`, `tty_sanitize_buf` — and animation's exit-signal fd: `tty_open_signalfd` / `tty_read_signal` / `tty_close_signalfd` | API frozen since 1.0.0; anuenue calls these fourteen symbols. anuenue never emits a raw escape and never touches a signalfd directly. |
 | **cmdit** | CLI / argument parsing (getopt-long) | Adopted at v1.1.4, replacing the stdlib `flags` parser. anuenue is cmdit's second worked migration, after kii. Its error taxonomy is append-only; `src/main.cyr` names every code anuenue's flag set can produce, and `fuzz/flag-parser.fcyr` asserts nothing else comes back. |
 | **sakshi** | Errors / tracing / structured logging | Canonical per first-party-standards. Wired at v1.2.1 (`src/observe.cyr`). **stderr only** — the file and UDP output targets would breach the capability bound and are never selected. A **stdlib module** from v1.4.1: the toolchain snapshot's version, no git pin. |
 | **agnostik** | Shared Result / Error shapes | Wired at v1.2.1. Every failure returns through `anuenue_fail(kind, msg)`; `STIK_ERR_INVALID_ARGUMENT` → exit 2, everything else → exit 1. |

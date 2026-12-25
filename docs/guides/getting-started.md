@@ -7,12 +7,13 @@ cyrius deps                                    # resolve deps (darshana, cmdit, 
 cyrius build src/main.cyr build/anuenue        # compile (add CYRIUS_DCE=1 for release builds)
 cyrius test                                    # run [build].test + tests/*.tcyr
 cyrius bench tests/anuenue.bcyr                # hot-path micro-benchmarks
-cyrius fuzz                                    # six fuzz harnesses (~1.45M assertions)
+cyrius fuzz                                    # eight fuzz harnesses (~1.79M assertions)
 sh scripts/golden-check.sh                     # determinism + NO_COLOR equivalence
 sh scripts/animate-smoke.sh                    # animation structural guard
 sh scripts/robustness-check.sh                 # adversarial bytes / argv / descriptors
 sh scripts/pty-check.sh                        # real pty: colour detection, sized-terminal animation
 sh scripts/fault-check.sh                      # gdb fault injection + per-route syscall allowlist
+sh scripts/agnos-check.sh                      # the agnos build, run under mirshi if it is there
 sh scripts/perf-bench.sh                       # end-to-end per-byte overhead ratchet
 ```
 
@@ -25,10 +26,10 @@ echo "AGNOS" | ./build/anuenue                 # one-shot rainbow tint
 echo "AGNOS" | ./build/anuenue -s 100          # deterministic output (-s seeds the hue)
 echo "日本AGNOS" | ./build/anuenue              # UTF-8 cluster-aware (one phase per glyph)
 echo "AGNOS" | ./build/anuenue --color=256     # quantize to xterm 256-cube
-NO_COLOR=1 echo "AGNOS" | ./build/anuenue      # byte-identical passthrough (per no-color.org)
+echo "AGNOS" | NO_COLOR=1 ./build/anuenue      # byte-identical passthrough (per no-color.org)
 cat poem.txt | ./build/anuenue -a -d 5         # 5-second animation; Ctrl-C cleanly exits
 iam | ./build/anuenue                          # MOTD pipeline composition
-./build/anuenue --version                      # anuenue 1.0.0
+./build/anuenue --version                      # anuenue X.Y.Z
 ./build/anuenue --help                         # full flag listing
 ```
 
@@ -57,10 +58,10 @@ Highest priority first:
 1. `--color <mode>` explicit override
 2. `--no-color` flag
 3. `NO_COLOR` env var (any value — presence is the signal, per [no-color.org](https://no-color.org))
-4. stdout-not-a-TTY → MONO, **unless** `--force-color` is set
+4. stdout-not-a-TTY → MONO, **unless** `--force-color` is set (on agnos too, from v1.5.3 on kernel 1.57.13 or later)
 5. `COLORTERM=truecolor` or `=24bit` → TRUECOLOR
 6. `TERM=*-direct` → TRUECOLOR; `TERM=*256color` → COLOR_256
-7. Fallback on a TTY: COLOR_16
+7. Fallback on a TTY: COLOR_16 (on agnos TRUECOLOR, in place of 5 to 7)
 
 ### Grapheme behavior (M3+)
 
@@ -79,7 +80,7 @@ See [ADR 0003](../adr/0003-grapheme-cluster-cycling.md) for the practical-subset
 
 ## Layout
 
-- `src/main.cyr` — entry point. `var r = main(); syscall(SYS_EXIT, r);` at top level. argv → flag parse → colour-mode detect → filter / animate / passthrough dispatch.
+- `src/main.cyr` — entry point. A bare call to `_agnos_entry()` at top level runs `main` and exits through `SYS_EXIT`. argv → flag parse → colour-mode detect → filter / animate / passthrough dispatch.
 - `src/hsv.cyr` — `ANUENUE_PHASE_MOD` + `hsv_rainbow(phase, out_rgb)` — integer 6-sector HSV→RGB ([ADR 0002](../adr/0002-hsv-inline-not-abaco.md)).
 - `src/filter.cyr` — the M1/M3/M5 streaming filter: `anuenue_filter()`, UTF-8 primitives (`utf8_seq_len`, `utf8_decode`), cluster classifier (`cp_is_extending` binary-searched LUT, `cp_is_regional_indicator`), the M5 phase-cached escape table (`_phase_esc_init`, `_emit_phase_esc`).
 - `src/animate.cyr` — M4 animation: `anuenue_animate()`, cluster pre-tag (`_pretag_clusters`), frame renderer (`_render_frame`), signalfd cursor-restore handling.
@@ -89,7 +90,7 @@ See [ADR 0003](../adr/0003-grapheme-cluster-cycling.md) for the practical-subset
 - `tests/anuenue.tcyr` — primary test suite (`cyrius test` auto-discovers).
 - `tests/anuenue.bcyr` — benchmarks (`cyrius bench`).
 - `tests/golden/*.out` — committed byte-identical fixtures asserted by `scripts/golden-check.sh` + CI.
-- `fuzz/*.fcyr` — five harnesses (`cyrius fuzz`): flag parser, UTF-8 surface, `_pretag_clusters`, `_emit_phase_esc`, RGB quantizers.
+- `fuzz/*.fcyr` — eight harnesses (`cyrius fuzz`): flag parser, flag values, UTF-8 surface, `_pretag_clusters`, `_emit_phase_esc`, RGB quantizers, input SGR stripping, no-colour markers.
 
 ## Adding a feature
 

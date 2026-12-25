@@ -40,9 +40,17 @@ cannot fit the terminal once, and do not animate it.**
 
 - **Size**: darshana's `tty_winsize(STDOUT)`. It is the same `TIOCGWINSZ`
   ioctl `tty_isatty` already issues, so the syscall surface does not grow. An
-  unknown size (a pipe, a pty answering 0 × 0, agnos) falls back to the LF
+  unknown size (a pipe, a pty answering 0 × 0) falls back to the LF
   count. So output that is not going to a terminal is byte-identical to
   v1.4.3, and every pipe-based test and golden is unaffected.
+
+  *Amended at v1.5.3:* this holds on agnos too. Through v1.5.2 the agnos build
+  never asked and always took the LF count, so a line wider than the console
+  still scrolled the block on every frame there. The reason was that `tty_winsize`
+  on agnos answers a file or a pipe as well, with the console's size. So
+  `_term_size` now asks `tty_isatty` first. That can answer for one descriptor
+  from agnos kernel 1.57.13, and from there on a file or a pipe keeps the LF
+  count. `scripts/agnos-check.sh` holds it, on a machine with mirshi.
 - **Width** (`anuenue_cp_cols`, `src/animate.cyr`) is the width of a cluster's
   *base* codepoint:
   - 2 if UAX #11 calls it East Asian **Wide** or **Fullwidth**. That is every

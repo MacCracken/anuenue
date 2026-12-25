@@ -34,10 +34,9 @@
 #
 # WHY A SEPARATE BINARY, AGAIN
 #
-# Same reason as sigmask-probe.cyr: the CLI cannot be driven under a
-# resource limit, because `args_init()` reads /proc/self/cmdline and a
-# starved process never parses a flag (architecture note 006). This
-# probe calls no args_init and reads no file.
+# The heap has to be drained before the code under test runs, and no
+# flag of the CLI does that. This probe calls no args_init and reads no
+# file.
 #
 # Nothing here may allocate after the drain — not even to report. The
 # checks print through `syscall(1, 1, ...)` and `fmt_int` (stack

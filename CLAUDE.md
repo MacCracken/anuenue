@@ -58,12 +58,12 @@ echo "AGNOS" | ./build/anuenue -v        # diagnostics on stderr (stdout unchang
 
 - **Correctness over cleverness** — if it's wrong, the bugs own you
 - **Pipe-purity** — no buffering beyond a line in non-animated mode; pure byte streaming. No file I/O. No network. No state on disk.
-- **Capability-bounded** — anuenue's surface is stdin/stdout/stderr + argv. That's it. No `open()`. No `connect()`. No fork/exec.
+- **Capability-bounded** — anuenue's surface is stdin/stdout/stderr + argv. That's it. No `open()`, not even for argv since v1.5.3. No `connect()`. No fork/exec.
 - **Own the HSV phase model** — darshana emits the ANSI; anuenue owns the *what color, when* logic
 - **UTF-8 awareness** — count grapheme clusters not bytes when cycling color phase (Ruby lolcat had bugs here historically; AGNOS gets it right from day one)
 - Test after EVERY change, not after the feature is "done"
 - ONE change at a time — never bundle unrelated changes
-- Programs call `main()` at top level: `var exit_code = main(); syscall(60, exit_code);`
+- Programs call their entry function in a bare top-level statement and end in `syscall(SYS_EXIT, r)`, as `src/main.cyr` does. Never a literal `syscall(60, …)`: on agnos 60 is `winsize`, which returns, so the program runs on into the compiler's own ending. That calls `main()` a second time and exits with its result
 - Build with `cyrius build`, never raw `cat file | cycc` — the manifest auto-resolves deps and prepends includes
 - Every buffer declaration is a contract: `var buf[N]` = N **bytes**, not N entries
 - Benchmark before claiming perf — anuenue is in the hot path of every MOTD; per-character overhead matters
@@ -83,7 +83,7 @@ echo "AGNOS" | ./build/anuenue -v        # diagnostics on stderr (stdout unchang
 - Do not use `break` in while loops with `var` declarations — use flag + `continue`
 - Do not add Cyrius stdlib includes in individual src files — the manifest resolves them
 - Do not hardcode toolchain versions in CI YAML — the `cyrius = "X.Y.Z"` pin in `cyrius.cyml` is the only source of truth
-- Do not hand-roll the toolchain install in CI — pipe the pin to the upstream `scripts/install.sh`. Untarring into `$HOME/.cyrius/{bin,lib}` is the pre-6.5 layout and `cyrius deps` hard-fails on it from 6.5.x
+- Do not hand-roll the toolchain install in CI — download the upstream `scripts/install.sh`, then run it with the pin (never `curl … | sh`: a failed download is an empty script, which succeeds). Untarring into `$HOME/.cyrius/{bin,lib}` is the pre-6.5 layout and `cyrius deps` hard-fails on it from 6.5.x
 - Do not write diagnostics to stdout, ever — anuenue is a pipe filter. See [ADR 0004](docs/adr/0004-stderr-only-observability.md)
 
 ## Process
@@ -155,19 +155,14 @@ Run a closeout pass before tagging `X.Y.0` or `X.0.0`. Ship as the last patch of
 - All struct fields are 8 bytes (`i64`), accessed via `load64` / `store64` with offset
 - Heap allocation via `fl_alloc()` / `fl_free()` (freelist) for data with individual lifetimes
 - Bump allocation via `alloc()` for long-lived data
-- Enum values for constants — don't consume `gvar_toks` slots (256 initialized globals limit)
-- Heap-allocate large buffers — `var buf[256000]` bloats the binary by 256KB
-- `break` in while loops with `var` declarations is unreliable — use flag + `continue`
-- No negative literals — write `(0 - N)` not `-N`
-- No mixed `&&` / `||` in one expression — nest `if` blocks instead
-- `match` is reserved — don't use as a variable name
-- `return;` without value is invalid — always `return 0;`
-- All `var` declarations are function-scoped — no block scoping
-- Max limits per compilation unit: 4,096 variables, 1,024 functions, 256 initialized globals
-- **`var` is function-scoped, not block-scoped** — two `var x` in different `if`/`while` bodies of the same function is a `duplicate variable` compile error. Prefix helper locals in long functions (e.g. test bodies) to avoid collisions
+- Enum values for constants
+- Heap-allocate large buffers — a `var buf[256000]`, in a function too, is static memory for the whole run. From cyrius 6.7.20 it adds nothing to the file; before, it added its full size
+- House forms, once needed by the compiler and kept for one consistent style: flag + `continue` rather than `break` in a loop that declares `var`s, `(0 - N)` for a negative constant, nested `if` blocks rather than mixed `&&` / `||`, `return 0;` rather than a bare `return;`. All four plain forms compile and run correctly on 6.7.24 (probed at v1.5.3)
+- `match`, `trait`, `const`, `true`, `false`, `do` and `dyn` are reserved — don't use them as names
+- `var` is block-scoped: two sibling blocks may each declare `var x`; twice in one block is a `duplicate variable` compile error
 - **A bare `var a[N]` in a fn is N bytes: an array of k pointers is `var a[8 * k]`.** An overrun corrupts a neighbouring local silently, and can surface far away. At v1.4.3, appending one test group to `tests/anuenue.tcyr`'s `main()` crashed the suite in an unrelated early group. It was filed as a cyrius miscompile. cyrius 6.7.14 traced it to anuenue's own `var argv2[8]` holding two pointers: the second `store64` overwrote the next local's stack slot. That only mattered once `main()` passed 256 local slots and the register allocator stopped keeping the local in a register. Fixed at v1.5.1. `cyrius lint` names this shape from 6.7.11, and `scripts/lint-check.sh` runs it over `src/`, `tests/` and `fuzz/` — keep that gate at zero warnings.
 - **Put each new unit-test group in its own function.** The per-cut test functions (v1.4.4's split of `main()`) stay. A crash then names a small function, not a 250-local one.
-- **Do not rely on implicit literal→`Str` coercion across a function boundary.** A string literal is coerced at a call site whose parameter is typed `Str`, but *not* in return-expression position (`return f(K, "lit")` does not coerce, `f(K, "lit");` does). Convert explicitly with `str_new(cstr, strlen(cstr))` at the boundary — see [ADR 0004](docs/adr/0004-stderr-only-observability.md)
+- **Do not rely on implicit literal→`Str` coercion across a function boundary.** The conversion allocates, so with no heap the callee gets 0 and the text is gone; and a literal *returned* from a function declared `: Str` is still not converted on 6.7.24 (through 6.6.4 neither was one in `return f(K, "lit")`). Convert explicitly with `str_new(cstr, strlen(cstr))` at the boundary and check the result — see [ADR 0004](docs/adr/0004-stderr-only-observability.md)
 
 ## Dependencies (durable map; versions in state.md)
 
@@ -184,12 +179,12 @@ HSV→RGB math is inline in `src/hsv.cyr` (~30 lines incl. phase-wrap + 6-sector
 ## CI / Release
 
 - **Toolchain pin**: `cyrius = "X.Y.Z"` field in `cyrius.cyml [package]`. CI and release both read this; no hardcoded version strings in YAML.
-- **Dead code elimination**: every `cyrius build` in CI and release runs with `CYRIUS_DCE=1` — it is the documented build mode, and CI and the release artifact must be built identically. On cyrius 6.5.x it only NOPed unreachable functions in place (no size change); from 6.6.x the x86_64 build compacts them out again, so it changes the size substantially. Measured figures live in `state.md` § Binary.
+- **Dead code elimination**: every `cyrius build` in CI and release runs with `CYRIUS_DCE=1` — it is the documented build mode, and CI and the release artifact must be built identically. On cyrius 6.5.x it only NOPed unreachable functions in place (no size change); from 6.6.x the x86_64 build compacts them out again, and from 6.7.21 it drops the string literals only they used, so it changes the size substantially. Measured figures live in `state.md` § Binary.
 - **Binary size is tracked, never capped.** Record it every release in `state.md` and attribute any step change (toolchain? dep? our code?). The 512 KB cap was removed at v1.2.2: the number now measures the first-party dep surface far more than it measures anuenue, and capping the total would mean vetoing darshana / sakshi / agnostik / cmdit's right to grow from downstream. A jump is a fact to explain, not a threshold to fail.
 - **Tag filter**: release workflow triggers on `tags: ['[0-9]*']` — semver-only.
 - **Version-verify gate**: release asserts `VERSION == cyrius.cyml version == git tag` before building.
 - **Workflow layout**:
-  - `.github/workflows/ci.yml` — install (upstream `install.sh`), verify-layout, deps, DCE build, lint, test, golden-check, animate-smoke, fuzz, allocfail-check, pty-check, signal-check, fault-check (installs gdb), robustness-check, observe-check, distlib-drift, version-consistency
+  - `.github/workflows/ci.yml` — install (upstream `install.sh`), verify-layout, deps, DCE build, lint, test, golden-check, animate-smoke, fuzz, allocfail-check, pty-check, signal-check, fault-check (installs gdb), robustness-check, observe-check, agnos-check (the build; its run needs mirshi), distlib-drift, version-consistency
   - `.github/workflows/release.yml` — version gate → CI gate → DCE build → artifacts
 
 ## Docs

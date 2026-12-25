@@ -53,7 +53,7 @@ Three mechanisms, none of them optional:
    sakshi's own default level is `SK_INFO` — inheriting it would have put info
    lines on the stderr of every `iam | anuenue` in every MOTD on every login.
    anuenue defines its own level scale one above sakshi's so that "off" has a
-   non-negative name (cyrius has no negative literals), and `--log-level=off`
+   value of its own, 0, and `--log-level=off`
    maps to a sakshi level of `(0 - 1)`, strictly below `SK_FATAL`, so
    `_sk_log`'s `level > _sk_log_level` test suppresses every level including
    fatal.
@@ -73,7 +73,7 @@ Three mechanisms, none of them optional:
 
 **Log to stdout with a marker prefix.** Rejected outright. `anuenue` is
 specified as byte-transparent under `NO_COLOR` — the M6 acceptance criterion is
-that `NO_COLOR=1 echo X | anuenue` is byte-identical to `echo X`. Anything on
+that `echo X | NO_COLOR=1 anuenue` is byte-identical to `echo X`. Anything on
 fd 1 breaks that, and breaks every downstream consumer besides.
 
 **Log to a file.** Rejected: breaches the capability bound. anuenue does no file
@@ -154,6 +154,13 @@ call position.
 
 The general rule this leaves behind: **do not rely on implicit literal→`Str`
 coercion across an anuenue function boundary.** Convert at the boundary.
+
+*Re-measured at v1.5.3:* the compiler converts the literal in a return
+expression from cyrius 6.6.5 (6.6.4 did not). The rule and `anuenue_fail`'s
+explicit `str_new` stay for a second reason, which was always there: the
+conversion allocates, and on an exhausted heap a converted literal arrives as 0
+with the text gone. One position still goes wrong on 6.7.24: a literal
+*returned* from a function declared `: Str`. anuenue has no such function.
 
 It was caught by executing the path, not by reading it — which is the argument
 for `scripts/observe-check.sh` asserting on the *content* of the error output

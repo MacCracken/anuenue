@@ -52,7 +52,7 @@
 #
 # Moved here from src/main.cyr at v1.2.1 and converted from three
 # initialized globals to an enum, per the CLAUDE.md convention
-# ("Enum values for constants — don't consume gvar_toks slots").
+# ("Enum values for constants").
 # Values are unchanged; these are the v1.x public contract.
 #
 # 0 = normal exit (incl. --help / --version paths)
@@ -67,10 +67,9 @@ enum AnuenueExit {
 # ---- log-level parse ----------------------------------------------
 #
 # anuenue's own level scale, one above sakshi's so that "off" has a
-# non-negative name (cyrius has no negative literals). The sakshi
-# level is always `parse_value - 1`, which lands OFF on (0 - 1) —
-# below SK_FATAL (0), so `_sk_log`'s `level > _sk_log_level` test
-# suppresses every level including fatal.
+# value of its own, 0. The sakshi level is always `parse_value - 1`,
+# which lands OFF on (0 - 1) — below SK_FATAL (0), so `_sk_log`'s
+# `level > _sk_log_level` test suppresses every level including fatal.
 enum AnuenueLogParse {
     ANUENUE_LOG_P_OFF   = 0;
     ANUENUE_LOG_P_FATAL = 1;
@@ -205,8 +204,11 @@ fn anuenue_eprint_arg(s): i64 {
 # (`poll(NULL, 0, ms)`), so the capability surface does not grow.
 #
 # Falls back to the 1 ms sleep when the wait itself fails for any
-# reason but EINTR — on AGNOS fd_wait_ready is ENOSYS — so the retry
-# loop can never become a spin.
+# reason but EINTR, so the retry loop can never become a spin. (On AGNOS
+# fd_wait_ready watches sockets, channel ends and signalfds from kernel
+# 1.57.18, and pipes from 1.58.0. It answers an error for a file or the
+# console, whose reads block anyway, and for everything on an older
+# kernel.)
 fn anuenue_wait_fd(fd, want_write): i64 {
     var wr = fd_wait_ready(fd, want_write, 0 - 1);
     if (wr < 0) {
@@ -384,11 +386,15 @@ fn anuenue_write_failed(): i64 {
 #           routing here so tests/probes/allocfail-probe.cyr can drive it
 #           with a real 0 handle under a really exhausted heap — which
 #           also puts anuenue_fail on its no-allocation fallback.
-#   ARGV  — the stdlib could not read the whole command line: over
-#           2 MiB (reachable after `ulimit -s unlimited`) or no
-#           descriptor for /proc/self/cmdline. cmdit 1.2.4 parsed the
-#           readable prefix and returned OK, so a trailing flag was
-#           dropped silently at exit 0.
+#   ARGV  — cmdit does not trust the command line to be whole. At
+#           cyrius 6.7.24 with cmdit 1.5.3 that is one of exactly 2 MiB
+#           (reachable after `ulimit -s unlimited`), the length a stdlib
+#           before 6.7.12 answered for anything longer; or an argc() of
+#           0, from a failed mmap(2) for argv's copy or an exec with no
+#           argv[0] (Linux supplies an empty one from 5.18). No
+#           descriptor and no /proc is needed since 6.7.21. cmdit 1.2.4
+#           parsed the readable prefix and returned OK, so a trailing
+#           flag was dropped silently at exit 0.
 fn anuenue_parse_runtime_failure(err): i64 {
     if (err == CMDIT_ERR_NOMEM) {
         return anuenue_fail(STIK_ERR_RESOURCE_EXHAUSTED,
@@ -557,23 +563,18 @@ fn anuenue_log_version(vstr, vlen): i64 {
 # everywhere else — and is converted to a `Str` HERE, explicitly.
 #
 # Why not just declare the parameter `msg: Str` and let the compiler
-# coerce the literal at the call site? Because that coercion is not
-# reliable in every call position. Measured on cyrius 6.5.35:
+# convert the literal at the call site? Because converting allocates a
+# 16-byte header, and this is the function that has to report that there
+# is nothing left to allocate. A converted literal arrives as 0 with the
+# text gone (measured on 6.7.24 with an exhausted heap); here the failure
+# is seen, and the message still goes out.
 #
-#     anuenue_fail(KIND, "literal");           # statement  -> coerced, prints
-#     return anuenue_fail(KIND, "literal");    # return expr -> NOT coerced
-#
-# Same function, same literal, same signature — only the position
-# differs. Uncoerced, the cstr reaches `agnostik_err_print`, which
-# reads it back with `str_data` / `str_len`; `str_data` loads the
-# first eight characters AS a pointer and every error prints its
-# kind with an empty message:
-#
-#     anuenue: invalid argument:
-#
-# Every anuenue call site is a `return anuenue_fail(...)`, so all of
-# them were in the broken position. `str_new` costs one 16-byte
-# header allocation on a path that is about to exit anyway.
+# It was once worse than that. Through cyrius 6.6.4 the compiler
+# converted the literal in a statement and not in a return expression,
+# and every anuenue call site is a `return anuenue_fail(...)`: the cstr
+# reached `agnostik_err_print` as if it were a `Str`, and every error
+# printed its kind with an empty message ("anuenue: invalid argument:").
+# From 6.6.5 it converts in both.
 fn anuenue_fail(kind, msg): i64 {
     var mlen = strlen(msg);
     var m    = str_new(msg, mlen);

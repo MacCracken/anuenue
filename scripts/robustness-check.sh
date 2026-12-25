@@ -34,8 +34,8 @@
 #   6. Transient READ errors are not failures (F-01) — a non-blocking
 #      stdin is backpressure, not a broken stream.
 #   7. The parse failures cmdit 1.4.0 made visible (v1.4.1): a boolean
-#      given `=value` is a usage error, not ON; a command line the stdlib
-#      cannot read whole is a runtime failure, not a silent prefix.
+#      given `=value` is a usage error, not ON; a command line cmdit
+#      cannot trust whole is a runtime failure, not a silent prefix.
 #   8. Parse-error lines name the offending token (v1.4.2) — and since
 #      that token is argv headed for a terminal, it is echoed sanitized
 #      (no ESC / BEL / C0 / C1 survives) and bounded (64 bytes + "...").
@@ -623,21 +623,52 @@ case "$_r" in
         fi ;;
 esac
 
-# The other way to an unreadable command line: no descriptor for
-# /proc/self/cmdline. Under --nofile=3 args_init's open fails and argc()
-# is 0 — architecture 006. cmdit 1.2.4 parsed that as an empty argv, so
-# every flag was dropped and the default path ran at exit 0.
+# Exactly 2 MiB is the one length cmdit refuses: a stdlib before cyrius
+# 6.7.12 answered it for anything longer too. It must be said out loud, at
+# exit 1, and nothing rendered. (Through v1.5.2 this check used
+# --nofile=3, which since cyrius 6.7.21 no longer hides argv: next check.)
+set +e
+python3 -I scripts/argv-exact.py "$BIN" 2097152 --color=none \
+    < /dev/null > "$WORK/ex.out" 2> "$WORK/ex.err"
+rc=$?
+set -e
+if [ "$rc" -eq 77 ]; then
+    echo "  skip: argv of exactly 2 MiB — $(tail -n 1 "$WORK/ex.err")"
+elif [ "$rc" -eq 1 ] && [ ! -s "$WORK/ex.out" ] \
+    && grep -q 'could not read the full command line' "$WORK/ex.err"; then
+    ok "a command line of exactly 2 MiB is refused out loud: exit 1, nothing on stdout"
+else
+    bad "2 MiB command line: rc=$rc, $(wc -c < "$WORK/ex.out") bytes on stdout"
+fi
+
+# argv costs no descriptor (cyrius 6.7.21, architecture 006). Under
+# --nofile=3 there is none to spare, and through v1.5.2 args_init could not
+# open /proc/self/cmdline there, so anuenue exited 1. The flags must work:
+# 24bit and the seed both show in the bytes, and NO_COLOR below shows that
+# the environment is read too.
 if command -v prlimit >/dev/null 2>&1; then
+    printf 'hi\n' > "$WORK/nf.in"
+    "$BIN" --color=24bit --seed 99 < "$WORK/nf.in" > "$WORK/nf.ref"
+    "$BIN" --color=24bit < "$WORK/nf.in" > "$WORK/nf.seed0"
     set +e
-    printf 'hi\n' | prlimit --nofile=3 "$BIN" --color=none --log-level=debug \
-        > "$WORK/nf.out" 2> "$WORK/nf.err"
+    prlimit --nofile=3 "$BIN" --color=24bit --seed 99 \
+        < "$WORK/nf.in" > "$WORK/nf.out" 2> "$WORK/nf.err"
     rc=$?
+    NO_COLOR=1 prlimit --nofile=3 "$BIN" -v < "$WORK/nf.in" > "$WORK/nf.none" 2> "$WORK/nf.why"
+    rc2=$?
     set -e
-    if [ "$rc" -eq 1 ] && [ ! -s "$WORK/nf.out" ] \
-        && grep -q 'could not read the full command line' "$WORK/nf.err"; then
-        ok "argv unreadable under --nofile=3 is reported and exits 1, flags not dropped"
+    if cmp -s "$WORK/nf.ref" "$WORK/nf.seed0"; then
+        bad "--nofile=3: the seed does not show in the reference (premise failed)"
+    elif [ "$rc" -eq 0 ] && [ ! -s "$WORK/nf.err" ] && cmp -s "$WORK/nf.out" "$WORK/nf.ref"; then
+        ok "argv is read with no descriptor to spare (--nofile=3): the flags apply, exit 0"
     else
-        bad "--nofile=3: rc=$rc, $(wc -c < "$WORK/nf.out") bytes on stdout"
+        bad "--nofile=3: rc=$rc, $(wc -c < "$WORK/nf.out") bytes on stdout, stderr '$(head -c 120 "$WORK/nf.err")'"
+    fi
+    if [ "$rc2" -eq 0 ] && cmp -s "$WORK/nf.none" "$WORK/nf.in" \
+        && grep -q 'NO_COLOR' "$WORK/nf.why"; then
+        ok "the environment is read there too: NO_COLOR passes the input through"
+    else
+        bad "--nofile=3 with NO_COLOR: rc=$rc2, stderr '$(head -c 200 "$WORK/nf.why")'"
     fi
 else
     echo "  skip: prlimit(1) unavailable — cannot bound the descriptor table"

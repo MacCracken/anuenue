@@ -197,12 +197,16 @@ animation joined.
   every AGNOS login.
 - **Inline the full UAX #29 ranges by hand.** Rejected on audit
   surface and Cyrius-limit grounds: the practical-subset table fits
-  in 21 entries; a full table would push past anuenue's 256
-  initialized-globals limit (CLAUDE.md § Cyrius Conventions) and
+  in 21 entries; a full table would push past the 256 initialized
+  globals that cyrius allowed a program at the time and
   force heap-allocated table construction at startup. We already
   use one heap allocation for the M5 phase cache; doubling that for
   a feature only a fraction of users would notice doesn't earn its
   keep.
+
+  *Amended at v1.5.3:* cyrius no longer has that limit (a program with
+  6 000 initialized globals builds and runs correctly on 6.7.24), so the
+  audit surface is the ground that is left.
 
 ## References
 

@@ -228,13 +228,22 @@ _one_line "read failure (closed stdin)" "$WORK/o1.err"
 _one_line "bad --log-level"             "$WORK/o2.err"
 _one_line "negative --duration"         "$WORK/o3.err"
 _one_line "zero --interval"             "$WORK/o4.err"
-if command -v prlimit >/dev/null 2>&1; then
+# The unreadable command line: exactly 2 MiB, the one length cmdit refuses
+# (--nofile=3 reached this error through v1.5.2; since cyrius 6.7.21 argv
+# needs no descriptor).
+if command -v python3 >/dev/null 2>&1; then
     set +e
-    prlimit --nofile=3 "$BIN" --color=none < "$WORK/ascii.in" > /dev/null 2> "$WORK/o5.err"
+    python3 -I scripts/argv-exact.py "$BIN" 2097152 --color=none \
+        < /dev/null > /dev/null 2> "$WORK/o5.err"
+    RC=$?
     set -e
-    _one_line "unreadable command line (--nofile=3)" "$WORK/o5.err"
+    if [ "$RC" -eq 77 ]; then
+        echo "  skip: unreadable command line — $(tail -n 1 "$WORK/o5.err")"
+    else
+        _one_line "unreadable command line (exactly 2 MiB)" "$WORK/o5.err"
+    fi
 else
-    echo "  skip: prlimit(1) unavailable — unreadable-argv case not run"
+    echo "  skip: python3 unavailable — unreadable-argv case not run"
 fi
 
 echo

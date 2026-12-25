@@ -10,11 +10,14 @@
 #
 # The interesting case is "signalfd(2) fails", and the only portable
 # way to force that is to exhaust the fd table with
-# `prlimit --nofile=3`. anuenue's own CLI cannot be tested that way:
-# `args_init()` opens /proc/self/cmdline to read argv, so under
-# --nofile=3 the real binary never parses a flag, never reaches
-# animation, and never calls _open_exit_signalfd at all. (That is why
-# these two findings sat unmeasured from 2026-05-22 to v1.3.0.)
+# `prlimit --nofile=3`. Through v1.5.2 anuenue's own CLI could not be
+# tested that way: `args_init()` opened /proc/self/cmdline to read argv,
+# so under --nofile=3 the real binary never parsed a flag, never reached
+# animation, and never called _open_exit_signalfd at all. (That is why
+# these two findings sat unmeasured from 2026-05-22 to v1.3.0.) From
+# cyrius 6.7.21 argv needs no descriptor, and signal-check.sh runs the
+# real binary there as well. The probe stays: it reads the mask itself
+# back, and its `preblocked` case sets one up first.
 #
 # So the probe calls NO args_init and reads NO file. It needs only the
 # three inherited descriptors, which leaves signalfd(2) as the first

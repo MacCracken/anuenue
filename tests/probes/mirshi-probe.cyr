@@ -1,0 +1,17 @@
+# tests/probes/mirshi-probe.cyr — a program that needs almost nothing of a
+# mirshi (v1.5.3).
+#
+# scripts/agnos-check.sh builds it with --agnos and runs it before it runs
+# anuenue. When this program does not run, the mirshi is at fault and the
+# script skips what needs one. When it does run and anuenue does not, the
+# fault is anuenue's. Exit 7, not 0, so that a mirshi which ran nothing is
+# not taken for one that works.
+
+# Print one line and return 7.
+fn main(): i64 {
+    syscall(SYS_WRITE, STDOUT, "mirshi-probe\n", 13);
+    return 7;
+}
+
+var r = main();
+syscall(SYS_EXIT, r);

@@ -17,16 +17,19 @@
 set -eu
 ANUENUE=${ANUENUE:-anuenue}
 
-# All four routes to MONO:
+# Four commands that select MONO. NO_COLOR has to be set for anuenue:
+# in `NO_COLOR=1 echo ... | anuenue` only echo would see it.
 echo "AGNOS" | "$ANUENUE" --color=none
 echo "AGNOS" | "$ANUENUE" --color=mono
 echo "AGNOS" | "$ANUENUE" --no-color
-NO_COLOR=1 echo "AGNOS" | "$ANUENUE"
+echo "AGNOS" | NO_COLOR=1 "$ANUENUE"
 
-# Equivalence check — all four byte-identical to the source:
+# Equivalence check — all four byte-identical to the source. The output
+# is captured, so stdout is not a TTY and route 4 alone would give plain
+# text; --force-color turns route 4 off, and leaves the one under test.
 SRC=$(printf 'AGNOS\n')
 for cmd in '--color=none' '--color=mono' '--no-color'; do
-    OUT=$(echo "AGNOS" | "$ANUENUE" $cmd)
+    OUT=$(echo "AGNOS" | "$ANUENUE" --force-color $cmd)
     if [ "$OUT" = "$SRC" ]; then
         printf '✓ %s passthrough is byte-identical\n' "$cmd"
     else
@@ -35,7 +38,7 @@ for cmd in '--color=none' '--color=mono' '--no-color'; do
     fi
 done
 
-OUT=$(NO_COLOR=1 echo "AGNOS" | "$ANUENUE")
+OUT=$(echo "AGNOS" | NO_COLOR=1 "$ANUENUE" --force-color)
 if [ "$OUT" = "$SRC" ]; then
     echo "✓ NO_COLOR=1 passthrough is byte-identical"
 else

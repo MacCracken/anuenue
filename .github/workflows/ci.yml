@@ -63,8 +63,11 @@ jobs:
           set -e
           CYRIUS_VERSION="$(grep '^cyrius = ' cyrius.cyml | head -1 | sed 's/cyrius = "\(.*\)"/\1/')"
           echo "Installing Cyrius $CYRIUS_VERSION"
-          curl -sSf https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh | \
-            CYRIUS_VERSION="$CYRIUS_VERSION" sh
+          # Download, then run. In `curl … | sh` a failed download is an empty
+          # script, which succeeds, and the next step finds no `cyrius`.
+          curl -sSf --retry 5 --retry-all-errors -o "$RUNNER_TEMP/install.sh" \
+            https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh
+          CYRIUS_VERSION="$CYRIUS_VERSION" sh "$RUNNER_TEMP/install.sh"
           echo "$HOME/.cyrius/bin" >> "$GITHUB_PATH"
 
       - name: Verify toolchain layout
@@ -87,10 +90,9 @@ jobs:
         # CYRIUS_DCE=1 per CLAUDE.md "every `cyrius build` in CI and release
         # runs with CYRIUS_DCE=1". It was absent here and in release.yml
         # through v1.2.0, so the documented rule was never actually enforced.
-        # On 6.5.x DCE NOPs unreachable functions in place rather than removing
-        # them, so this no longer changes the output SIZE — it is still the
-        # documented build mode, and the release artifact is now built the same
-        # way CI tests it.
+        # It removes unreachable functions and, from cyrius 6.7.21, the
+        # literals only they use (817,880 bytes without it, 112,912 with it at
+        # v1.5.3). The release artifact is built the same way CI tests it.
         run: |
           mkdir -p build
           CYRIUS_DCE=1 cyrius build src/main.cyr build/${{ github.event.repository.name }}
@@ -140,12 +142,13 @@ jobs:
         run: sh scripts/animate-smoke.sh
 
       - name: Fuzz harness (v0.9.0)
-        # Five fcyr harnesses in fuzz/ target the surfaces the M8
-        # audit identified: flag parser, UTF-8, _pretag_clusters,
-        # _emit_phase_esc, RGB quantizers. Each uses a Knuth-MMIX
+        # Eight fcyr harnesses in fuzz/: the five surfaces the M8 audit
+        # identified (flag parser, UTF-8, _pretag_clusters,
+        # _emit_phase_esc, RGB quantizers), the flag-value parsers, the
+        # SGR strip and the no-colour markers. Each uses a Knuth-MMIX
         # LCG for deterministic seed-driven exploration and returns
         # assert_summary() so failing invariants set a non-zero
-        # exit. ~1.35M assertions per run on the current corpus.
+        # exit. 1,790,016 assertions per run on the current corpus.
         run: cyrius fuzz
 
       - name: Allocation-failure gate (v1.3.4)
@@ -188,22 +191,24 @@ jobs:
         # Gate 1 forces signalfd(2) to fail with `prlimit --nofile=3`
         # and asserts the SIG_BLOCK is rolled back. That closes INFO 8
         # and 9 from the 2026-05-22 audit, which sat unmeasured for
-        # three minors because anuenue's own CLI cannot be tested under
-        # an fd limit — args_init() needs a descriptor to read argv, so
-        # the real binary never reaches animation. See
-        # tests/probes/sigmask-probe.cyr.
+        # three minors because anuenue's own CLI could not be tested
+        # under an fd limit while args_init() needed a descriptor to
+        # read argv; tests/probes/sigmask-probe.cyr drives the call
+        # instead. From v1.5.3 (cyrius 6.7.21) the real binary runs
+        # there too.
         run: sh scripts/signal-check.sh
 
       - name: Fault-injection gate (v1.4.4)
         # The guards no outside input reaches: D-01 (_frame_wait's
         # zero-tick guard) through tests/probes/tick-probe.cyr, and
-        # E-01's zero-byte write plus EINTR on both sides through
-        # scripts/gdb-inject.py, which alters exactly one syscall of the
-        # real binary under gdb. It also measures the capability surface:
-        # every syscall of each route, caught under gdb, checked against
-        # an allowlist (scripts/gdb-syscalls.py). The script skips the gdb
-        # layers cleanly without gdb or ptrace, so install it rather than
-        # let CI skip.
+        # E-01's zero-byte write, EINTR on both sides and a failed mmap
+        # for argv's copy through scripts/gdb-inject.py, which alters
+        # exactly one syscall of the real binary under gdb. It also
+        # measures the capability surface: every syscall of each route,
+        # caught under gdb, checked against an allowlist
+        # (scripts/gdb-syscalls.py). The script skips the gdb layers
+        # cleanly without gdb or ptrace, so install it rather than let
+        # CI skip.
         run: |
           command -v gdb >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq gdb; }
           sh scripts/fault-check.sh
@@ -229,6 +234,14 @@ jobs:
         # silence at default verbosity, the -v field set, and the
         # agnostik-typed failure path with its numeric code.
         run: sh scripts/observe-check.sh
+
+      - name: AGNOS build (v1.5.3)
+        # anuenue has built for agnos since v1.1.0 with no gate on it.
+        # This builds that binary. The script also runs it under mirshi
+        # (colour on a file, a pipe and a terminal; animation on a sized
+        # terminal); the runner has no mirshi, so here that part prints
+        # SKIP.
+        run: sh scripts/agnos-check.sh
 
       - name: distlib drift check
         # dist/anuenue.cyr is what consumers `include`, not src/. Without

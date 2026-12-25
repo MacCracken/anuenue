@@ -4,6 +4,174 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.5.3] — 2026-12-24 (cyrius 6.7.24, argv without /proc, colour on agnos)
+
+Toolchain and dependencies move to their latest tags. The binary drops from
+536 544 to 112 912 bytes, and the filter takes 21–38 % less CPU time in the colour
+modes. anuenue no longer opens any file, not even for argv. Two faults on agnos
+are fixed.
+
+**On Linux, stdout, exit codes and messages came out the same as v1.5.2's** in 269
+comparisons: 19 inputs with 12 flag sets each, one-shot text, parse errors,
+`--help`, the environment variables and 10 animation streams. The only differences
+are the version string, `-v`'s timestamps and one corrected example in `--help`.
+
+### Changed — toolchain and dependencies
+
+| | v1.5.2 | v1.5.3 |
+|---|---|---|
+| cyrius | 6.7.18 | **6.7.24** |
+| cmdit | 1.5.0 | **1.5.3** |
+| darshana | 1.6.0 | **1.8.1** |
+| agnostik | 2.0.0 | **2.0.1** |
+| sakshi (in the cyrius stdlib) | 2.5.10 | **2.7.1** |
+
+- **None of the dependency releases changes what anuenue does on Linux.** cmdit
+  repairs its parser for verbs and for a reset heap, and anuenue has neither.
+  darshana 1.8.1 sanitizes faster with the same bytes. agnostik's three
+  functions that anuenue calls are unchanged.
+- **darshana 1.8.0 needs cyrius 6.7.22 or later for an AGNOS build**, so the pin
+  had to move first. The AGNOS build works at these tags.
+- **`lib/` re-vendored** from the 6.7.24 snapshot and the lock regenerated.
+
+### Changed — argv and the environment no longer need /proc or a descriptor
+
+From cyrius 6.7.21 the stdlib reads both from the process's initial stack. Through
+v1.5.2 every run opened `/proc/self/cmdline`, and colour detection opened
+`/proc/self/environ`.
+
+- **anuenue makes no `open(2)` on any route**, and `close(2)` only in animation,
+  for its signalfd. `scripts/fault-check.sh` now fails if any route opens
+  anything. A seccomp profile written for v1.5.2 can drop `open`.
+- **It runs with no descriptor to spare, and without `/proc` mounted.** In both
+  cases `anuenue --color=24bit --seed 99` exited 1 with `could not read the full
+  command line`. It now applies both flags.
+- **That message is left for three cases**: a command line of exactly 2 MiB,
+  which cmdit still refuses; a failed `mmap(2)` for argv's copy; and an exec with
+  no `argv[0]`, which Linux itself has filled in since 5.18.
+
+### Fixed — on agnos, escapes went into files and pipes
+
+`anuenue TEXT > file` wrote its colour codes into the file on agnos. The rule that
+stdout has to be a terminal was skipped there, because no call could answer for
+one descriptor. agnos can since kernel 1.57.13, and darshana's `tty_isatty` uses
+it. So agnos now follows the same rule as Linux: plain text into a file or a pipe,
+colour on a terminal, `--force-color` to keep it. On an older kernel nothing
+changes while the console is up.
+
+### Fixed — on agnos, a wide animation scrolled on every frame
+
+v1.4.4 fixed this on Linux (H-01): a line wider than the terminal wraps, the climb
+back counts too few rows, and every frame scrolls a copy of the block. agnos was
+left on the old line count. It now reads the terminal's size, as Linux does. Run
+under [mirshi](https://github.com/MacCracken/mirshi), which runs agnos programs on
+Linux, 10 of the PTY gate's 20 sized cases failed on the v1.5.2 code. All 20 pass
+now. Neither fix has been run on a real agnos kernel yet.
+
+### Fixed — a gate that failed on a busy machine
+
+`scripts/fault-check.sh` compared two animation runs byte for byte, one of them
+under gdb. How many frames a run draws depends on the clock, so with the machine
+loaded the traced run drew two frames to the other's three, and the gate failed
+with nothing wrong. It now compares the frames themselves: both runs draw the same
+ones in the same order, each ends cleanly, and the traced run redraws at least
+once.
+
+### CI
+
+- **The installer is downloaded, then run.** In `curl … | sh` a failed download is
+  an empty script, which succeeds, and the job stopped later at a missing `cyrius`.
+- **The AGNOS build is now built in CI** (`scripts/agnos-check.sh`). On a machine
+  with mirshi the script also checks the two agnos fixes above.
+
+### Tests
+
+- **Robustness 83 → 85.** The `--nofile=3` check is inverted: the flags must
+  apply. `NO_COLOR` is checked there too, and the refusal is now reached with a
+  command line of exactly 2 MiB (`scripts/argv-exact.py`).
+- **Signal 18 → 20.** The real binary runs without a free descriptor, which only a
+  probe could do before: it animates, warns that there is no signalfd, and SIGTERM
+  still ends it. With the failed open made to leave the signals blocked, only
+  SIGKILL ends it and the check fails.
+- **agnos: 8 new checks**, one of them the build. Taking out either new terminal
+  test, or the size, fails at least one. Every run has to exit 0 too. The script
+  first tries mirshi on a small program of its own, so an anuenue that crashes
+  there is a failure and not a skip.
+- **Fault injection 17 → 18**: `mmap(2)` for argv's copy fails, `argc()` is 0, and
+  the run has to be refused. `--nofile=3` was the way to that path through v1.5.2.
+  With cmdit's test for an empty command line taken out, this check fails and the
+  robustness gate does not.
+- **The syscall allowlist** lost `open` on every route and `close` on all but
+  animation. The v1.5.2 binary fails it on all seven routes.
+- **Two gates no longer take a crash for a missing tool.** `fault-check.sh` read a
+  binary that crashed on `--version` as "gdb cannot trace a child here", and
+  `signal-check.sh` read a probe that crashed under `--nofile=3` as "signalfd(2)
+  still succeeded". Both printed SKIP and passed. Both fail now.
+- **Observability 27, PTY 35, unit 608, fuzz 1 790 016**: as before.
+- **Test, fuzz, probe and bench programs end in `SYS_EXIT`**, not a literal 60. On
+  agnos 60 is `winsize`, which returns, so there each of these programs ran its
+  `main()` a second time and exited with that result.
+
+### Performance
+
+CPU time of the whole process, v1.5.2 against v1.5.3, a 1.4 MB corpus. The host
+was busy (load average about 35–45 on 16 threads), so these are minimums of 41
+alternating runs, and they do not compare with the wall-clock figures of earlier
+releases. The filter's code did not change; the compiler, the stdlib and the
+dependencies did.
+
+| Corpus | truecolor | 256 | 16 | MONO |
+|---|---:|---:|---:|---:|
+| ascii, no LF | 25.73 → **19.56** | 25.91 → **18.75** | 25.84 → **16.97** | 1.44 → **1.25** |
+| ascii, LFs | 36.59 → **26.97** | 35.99 → **27.45** | 35.71 → **26.59** | 1.38 → **1.18** |
+| UTF-8 mixed | 43.18 → **31.99** | 38.87 → **23.96** | 41.25 → **27.85** | 1.32 → **1.19** |
+
+(ns/byte)
+
+That is 24–38 % less in the colour modes and 9–14 % less in MONO. A second set of 41
+runs, at a load average of about 45–55, gave 21–31 % and 5–10 %. v1.5.3 was the
+faster one in every row both times; by how much depends on the host.
+
+### Binary
+
+536 544 → **112 912 B**, all of it the toolchain: v1.5.2's source with its old
+dependency tags already builds to 112 912 B on 6.7.24. That source, built on each
+release in between, with `CYRIUS_DCE=1`:
+
+| cyrius | binary | `.text` | `.rodata` | main change |
+|---|---:|---:|---:|---|
+| 6.7.18 | 536 544 | 127 576 | 381 221 | |
+| 6.7.19 | 253 200 | 135 992 | 91 780 | `bayan` no longer includes the Unicode tables that reached anuenue through agnostik at v1.5.1 |
+| 6.7.20 | 202 008 | 103 952 | 91 761 | smaller code, and zeroed globals take no place in the file |
+| 6.7.21 | 108 808 | 101 448 | 5 599 | dead code elimination drops the string literals only dead code used |
+| 6.7.22 | 108 808 | 102 168 | 5 599 | |
+| 6.7.23, 6.7.24 | 112 912 | 102 368 | 5 599 | `.text` crosses a page |
+
+v1.5.3 itself has 104 024 B of `.text` and the same `.rodata`. Without
+`CYRIUS_DCE=1` it is 817 880 B (was 1 531 872).
+
+### Documentation
+
+- Architecture note 006, ADR 0001's syscall table and the integration guide say
+  that argv costs no descriptor.
+- ADR 0004 records that the compiler converts a string literal to a `Str` in a
+  return expression from cyrius 6.6.5. `anuenue_fail` keeps converting by hand: the
+  conversion allocates, and this function has to report an exhausted heap.
+- ADR 0005 says that animation reads the terminal's size on agnos too.
+- `CLAUDE.md`'s Cyrius conventions named several limits the compiler no longer has,
+  and said that a large array bloats the binary, which it has not since 6.7.20.
+  ADR 0003 cited one of the limits, 256 initialized globals, and says now that it
+  is gone.
+- README and the getting-started guide: the fuzz harness and example counts, the
+  list of ADRs, and the latest audit.
+- **The `NO_COLOR` example set the variable for the wrong program.** In
+  `NO_COLOR=1 echo "AGNOS" | anuenue` only `echo` sees it, so on a terminal the
+  text came out in colour. `--help`, README, the getting-started guide, ADR 0004
+  and `docs/examples/06-no-color.sh` now say `echo "AGNOS" | NO_COLOR=1 anuenue`.
+  The example script could not notice, because it captures the output and anuenue
+  writes plain text into a pipe anyway. Its checks now pass `--force-color`, so the `NO_COLOR` one
+  fails with the old form.
+
 ## [1.5.2] — 2026-10-29 (the routes agree on the phase of an extender)
 
 The v1.5.0 delta's **V-11**: two inputs where the filter gave a different hue

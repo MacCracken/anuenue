@@ -21,7 +21,7 @@ guide lists them.
 | **Input** | Single stdin stream. Treated as untrusted bytes. UTF-8 is decoded, invalid sequences degrade gracefully per byte. |
 | **Output** | Single stdout stream. ANSI SGR foreground codes interspersed with the original bytes — *no* bold / italic / underline injection (per [ADR 0001](../adr/0001-pipe-purity.md)). |
 | **Errors** | All diagnostic text (usage, error messages) goes to stderr. The stdout stream is colourised input only — never polluted. |
-| **Exit codes** | `0` normal exit (incl. `--help` / `--version`); `1` runtime error (read error, alloc fail, and from v1.4.1 a command line that could not be read whole — over 2 MiB, or no descriptor for `/proc/self/cmdline`); `2` usage error (unknown flag, bad int value, and from v1.4.1 a boolean given `=value`). |
+| **Exit codes** | `0` normal exit (incl. `--help` / `--version`); `1` runtime error (read error, a write error other than a closed pipe, alloc fail, and from v1.4.1 a command line that could not be trusted whole — from v1.5.3 one of exactly 2 MiB, one whose copy could not be mapped, or one with no `argv[0]`); `2` usage error (unknown flag, bad int value, and from v1.4.1 a boolean given `=value`). |
 | **State** | None on disk. No config file, no cache, no log. Re-running with the same flags + stdin produces byte-identical output (deterministic with `-s`). |
 | **Concurrency** | Safe to invoke from any number of pipelines simultaneously. No shared state, no lockfile, no inter-process coordination. |
 
@@ -35,8 +35,7 @@ for the full reasoning):
 read(0,  …)        # stdin
 write(1, …)        # stdout
 write(2, …)        # stderr  (only on --help / --version / errors)
-mmap(9, …)         # the heap: one anonymous chunk at startup
-open / close       # bounded — /proc/self/cmdline (+ /proc/self/environ when colour is auto)
+mmap(9, …)         # the heap: one anonymous chunk at startup; argv's copy
 ioctl(TIOCGWINSZ)  # via darshana's tty_isatty (auto colour); animation's terminal size
 exit(60, …)
 ```
@@ -50,6 +49,12 @@ signalfd moved onto darshana's `tty_open_signalfd` /
 both added. (Earlier versions of this list said `nanosleep`; the
 stdlib's `sleep_ms` has been `poll(NULL, 0, ms)` since cyrius 6.0.65.)
 The non-animation path is the smaller set above.
+
+Since v1.5.3 no route calls `open`: argv and the environment come from the
+process's initial stack, not from `/proc/self/cmdline` and
+`/proc/self/environ`. A seccomp profile can drop `open`, and `close` outside
+animation. anuenue also runs without `/proc` mounted and with no descriptor to
+spare (`prlimit --nofile=3`), where it exited 1 before.
 
 No `connect`, no `fork`, no `execve`, no `unlink`. anuenue cannot
 escape its pipe.

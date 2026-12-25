@@ -44,8 +44,8 @@ var ANUENUE_COLOR_MODE = 3;
 # did not parse.
 #
 # Converted from five initialized globals to an enum at v1.2.2, per the
-# CLAUDE.md convention ("Enum values for constants — don't consume
-# gvar_toks slots"). Values are unchanged; BAD is additive.
+# CLAUDE.md convention ("Enum values for constants"). Values are
+# unchanged; BAD is additive.
 enum AnuenueColorOverride {
     ANUENUE_COLOR_OVERRIDE_AUTO = 0;
     ANUENUE_COLOR_OVERRIDE_TRUE = 1;
@@ -245,28 +245,23 @@ fn anuenue_detect_color_mode(no_color_flag, force_color, override): i64 {
         return ANUENUE_COLOR_MONO;
     }
     # 4. stdout not a TTY (and not --force-color) → MONO so
-    #    `anuenue > file` produces clean text.
+    #    `anuenue > file` produces clean text. On agnos too, from kernel
+    #    1.57.13, where darshana's tty_isatty can answer about the
+    #    descriptor (an older one answers for the console, whatever fd 1
+    #    is). Through v1.5.2 agnos skipped this step, and `anuenue TEXT >
+    #    file` there wrote the escapes into the file.
     if (force_color == 0) {
-        #ifndef CYRIUS_TARGET_AGNOS
         if (tty_isatty(STDOUT) == 0) {
             ANUENUE_COLOR_REASON = ANUENUE_CR_NOT_A_TTY;
             return ANUENUE_COLOR_MONO;
         }
-        #endif
-        # agnos: skipped, but not for want of a darshana peer — tty_isatty has
-        # had an AGNOS arm since darshana 0.8.2. That arm cannot answer THIS
-        # question: it reports whether the framebuffer console is up and
-        # ignores `fd`, so a redirected stdout would still read as a TTY (its
-        # docstring says so). Output on agnos is the FB console anyway (colour
-        # always wanted, no shell `> file` redirection yet), so don't force
-        # MONO here.
     }
     #ifdef CYRIUS_TARGET_AGNOS
     # agnos: the framebuffer console is 24-bit truecolor-capable, and its kernel
     # SGR parser handles `ESC[38;2;R;G;Bm` directly (fb_console.cyr `fb_ansi_sgr`).
-    # There is no TERM/COLORTERM env to sniff, so default to TRUECOLOR for the
-    # smooth HSV rainbow. Without this, the Linux env-heuristic path below falls
-    # through to 16-color (getenv returns 0 on agnos) and collapses the gradient
+    # Its default environment (HOME and PWD) has no TERM or COLORTERM to sniff,
+    # so default to TRUECOLOR for the smooth HSV rainbow. Without this, the Linux
+    # env-heuristic path below falls through to 16-color and collapses the gradient
     # to 6 ANSI colors — the "color mixing isn't happening like Linux" bug.
     # --color / --no-color / NO_COLOR still override above; `--color=16` / `=256`
     # still force those modes (override != AUTO returns early at the top).
@@ -306,7 +301,7 @@ fn anuenue_detect_color_mode(no_color_flag, force_color, override): i64 {
 
 # ---- MONO passthrough ---------------------------------------------
 #
-# Required for the M6 acceptance: `NO_COLOR=1 echo X | anuenue` is
+# Required for the M6 acceptance: `echo X | NO_COLOR=1 anuenue` is
 # byte-identical to `echo X`. No escape emission, no SGR reset, no
 # cluster classification — just stream stdin to stdout.
 #

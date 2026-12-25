@@ -273,9 +273,8 @@ fn utf8_seq_len(read_buf, i, n) {
     if (b0 >= 0xF5) { return 1; }
     # Truncated at chunk boundary — defer.
     if (i + needed > n) { return 0; }
-    # Continuation bytes must be 10xxxxxx (0x80-0xBF). Cyrius
-    # `break`-with-var is unreliable per CLAUDE.md, so we use a
-    # validity flag instead.
+    # Continuation bytes must be 10xxxxxx (0x80-0xBF). A validity
+    # flag rather than `break`: the house loop form (CLAUDE.md).
     var valid = 1;
     var k = 1;
     while (k < needed) {
@@ -987,8 +986,8 @@ fn anuenue_filter(): i64 {
         var n = n_read + carry_len;
         carry_len = 0;
 
-        # Inner walk. `in_chunk` flag pattern instead of `break` per
-        # the CLAUDE.md no-break-with-var rule.
+        # Inner walk. `in_chunk` flag instead of `break`: the house
+        # loop form (CLAUDE.md).
         var i = 0;
         var in_chunk = 1;
 
@@ -1217,10 +1216,8 @@ fn anuenue_filter(): i64 {
 # cluster (the same graceful path the filter's EOF branch uses).
 #
 # Driven by the positional-text mode (`anuenue TEXT...` in main.cyr).
-# agnos has no shell pipes and no stdin EOF (read(0) never returns 0),
-# so the stdin filter loop can never terminate there; rendering an
-# argv-supplied buffer makes anuenue one-shot usable, mirroring
-# `bnrmr TEXT`. On a real TTY pipeline the filter path stays canonical.
+# Rendering an argv-supplied buffer makes anuenue one-shot usable,
+# mirroring `bnrmr TEXT`. In a pipeline the filter path stays canonical.
 fn anuenue_render_bytes(src, len): i64 {
     var line_buf = alloc(ANUENUE_LINE_BUF);
     if (line_buf == 0) {

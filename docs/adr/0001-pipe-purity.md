@@ -59,9 +59,8 @@ Concretely, this means anuenue's capability surface is:
 | `read(0, …)`             | stdin — the only input source                                |
 | `write(1, …)`            | stdout — the only "real" output                              |
 | `write(2, …)`            | stderr — usage / errors (only on `--help` / `--version` / parse failure) |
-| `mmap(9)`                | the heap — one anonymous chunk at startup, the stdlib allocator's (backs the read buffer + line buffer) |
+| `mmap(9)`                | the heap — one anonymous chunk at startup, the stdlib allocator's (backs the read buffer + line buffer) — and argv's copy (v1.5.3) |
 | `exit(60)`               | program termination                                          |
-| `open(2)` + `close(3)`   | **bounded** — only `/proc/self/cmdline` (argv parse, every run) and `/proc/self/environ` (NO_COLOR / COLORTERM / TERM, only when colour is auto-detected) |
 | `ioctl(16, TIOCGWINSZ)`  | TTY probe via darshana's `tty_isatty` (auto-detection only); in animation, the terminal's size (v1.4.4, ADR 0005) |
 | `rt_sigprocmask` / `signalfd4` / `fcntl` / `close` / `poll` / `clock_gettime` | animation mode only — the exit signalfd, frame pacing (`sleep_ms` is `poll(NULL, 0, ms)`) and the deadline |
 | `poll(7)` on fd 0 / 1    | only when a caller hands anuenue a non-blocking stdin or stdout and the peer stalls — waiting instead of retrying (v1.4.4, H-02) |
@@ -73,6 +72,13 @@ Concretely, this means anuenue's capability surface is:
 has used anonymous `mmap` chunks since cyrius 6.1.19, and no route issues
 `brk` at all (H-03 in the [v1.4.x audit delta](../audit/2026-10-14-v14x-delta.md)).
 It also omitted animation's `fcntl`, `poll` and `clock_gettime`.
+
+*Amended at v1.5.3:* no route opens anything. Until then the table had a row for
+`open(2)` + `close(3)`, bounded to `/proc/self/cmdline` (argv, on every run) and
+`/proc/self/environ` (when colour is auto-detected). From cyrius 6.7.21 the
+stdlib reads both from the process's initial stack, and `open` is on no route's
+allowlist in `scripts/fault-check.sh`. `close` is left in animation alone, for
+the signalfd.
 
 No `connect`, no `fork`, no `execve`, no `unlink`, no `mkdir`, no
 `socket`, no `mmap` of user-supplied paths. Anything beyond the above
@@ -118,7 +124,7 @@ bounds; MONO byte-identity goldens) and CI's `scripts/animate-smoke.sh`
   a table. Security audit (M8) reduces to "grep for any syscall outside
   the table".
 - **Capability-bounded.** anuenue can be sandboxed with the tightest
-  possible seccomp filter — no `open` on user-controlled paths, no
+  possible seccomp filter — no `open` at all (since v1.5.3), no
   network, no fork/exec. Future AGNOS sandboxing work gets this for
   free.
 - **Reproducible.** No `~/.anuenue.cyml` means a user's MOTD looks the

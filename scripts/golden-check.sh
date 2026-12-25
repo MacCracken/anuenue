@@ -108,7 +108,7 @@ check_golden "tests/golden/agnos-rainbow-16-s100.out" \
     "M6 16-color -s 100" \
     "printf 'AGNOS rainbow' | $BIN --color=16 -s 100"
 
-# Fixture 7 — v0.7.0 M6 MONO acceptance. `NO_COLOR=1 echo X |
+# Fixture 7 — v0.7.0 M6 MONO acceptance. `echo X | NO_COLOR=1
 # anuenue` MUST be byte-identical to `echo X` — the canonical
 # acceptance for the M6 milestone, derived from no-color.org.
 # Verified by an in-script diff rather than a committed fixture

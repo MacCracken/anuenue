@@ -6,12 +6,12 @@
 # exits, and overwrites the filter's `ANUENUE_PHASE_STEP` / `_START`
 # module vars from flag input.
 #
-# Capability surface delta from M1: args_init() opens
-# `/proc/self/cmdline` (open(2) + read(2) + close(3)) once at
-# startup. After that the filter is read(0)/write(1) only, on a heap
-# mmap'd once by alloc_init (brk until cyrius 6.1.19), same as M1. The open/close is bounded to argv parsing — not user
-# data — and is the standard AGNOS-userland argv discipline (every
-# first-party tool does the same via lib/args.cyr).
+# Capability surface: argv costs one mmap(2) and nothing else. From
+# cyrius 6.7.21 args_init() copies it from the process's initial stack;
+# through v1.5.2 it opened and read /proc/self/cmdline (architecture
+# note 006), and colour detection opened /proc/self/environ. No route
+# opens a file now. The filter is read(0)/write(1) only, on a heap
+# mmap'd once by alloc_init (brk until cyrius 6.1.19), same as M1.
 #
 # Library surface (hsv_rainbow, anuenue_filter, the ANUENUE_*
 # constants) lives in src/filter.cyr. The version literal lives in
@@ -65,7 +65,7 @@ fn print_usage(fs): i64 {
     _eprint("  bnrmr \"AGNOS\" | anuenue -s 42                # deterministic seed\n");
     _eprint("  cat poem.txt | anuenue -a                    # animate (~5 s, Ctrl-C to stop)\n");
     _eprint("  cat poem.txt | anuenue -a -i 33              # animate at ~30 fps instead of 60\n");
-    _eprint("  NO_COLOR=1 echo \"AGNOS\" | anuenue            # passthrough — byte-identical to input\n");
+    _eprint("  echo \"AGNOS\" | NO_COLOR=1 anuenue            # passthrough — byte-identical to input\n");
     _eprint("  echo \"AGNOS\" | anuenue --color=256           # quantize to xterm 256-cube\n");
     _eprint("  echo \"AGNOS\" | anuenue --color=16            # bright-16 ANSI palette\n");
     _eprint("  iam | anuenue --force-color | tee motd.ansi  # keep colour through a non-TTY pipe\n");
@@ -88,10 +88,10 @@ fn print_usage(fs): i64 {
 # Joins the `npos` positional args with single spaces, appends one
 # trailing newline, and rainbow-renders the result (or, under MONO —
 # --no-color / NO_COLOR / --color=none — writes the plain bytes). This
-# is the `run /bin/anuenue AGNOS` path: agnos has no shell pipes and
-# no stdin EOF, so the stdin filter loop can never terminate there.
-# Passing text as argv mirrors `bnrmr TEXT` and makes anuenue one-shot
-# usable. On a normal TTY pipeline the stdin filter stays canonical;
+# was written for `run /bin/anuenue AGNOS` when agnos had neither shell
+# pipes nor an EOF on stdin, so the filter loop could not end there; it
+# has both now. Passing text as argv mirrors `bnrmr TEXT` and makes
+# anuenue one-shot usable. In a pipeline the stdin filter stays canonical;
 # positional args are an additive convenience, not a replacement.
 fn anuenue_text_args(fs, npos): i64 {
     var total = 0;
@@ -334,9 +334,7 @@ fn main(): i64 {
       anuenue_color_reason_name(ANUENUE_COLOR_REASON));
 
     # Positional-text mode: any non-flag args → rainbow that text and
-    # exit, never touching stdin. This is the `run /bin/anuenue AGNOS`
-    # path (agnos has no pipes / no stdin EOF, so the filter loop can't
-    # terminate there). Checked BEFORE the MONO short-circuit so
+    # exit, never touching stdin. Checked BEFORE the MONO short-circuit so
     # `--no-color anuenue TEXT` writes plain text instead of falling
     # into anuenue_passthrough()'s stdin read.
     # v1.2.1: routed through a single `rc` + one exit so the sakshi
@@ -357,7 +355,7 @@ fn main(): i64 {
         rc = anuenue_text_args(fs, npos);
     } else {
         # MONO short-circuits everything (incl. -a). Acceptance:
-        # `NO_COLOR=1 echo X | anuenue` byte-identical to `echo X`.
+        # `echo X | NO_COLOR=1 anuenue` byte-identical to `echo X`.
         if (ANUENUE_COLOR_MODE == ANUENUE_COLOR_MONO) {
             anuenue_log_kv_str(SK_DEBUG, "dispatch", "route", "passthrough");
             rc = anuenue_passthrough();
@@ -387,9 +385,10 @@ fn main(): i64 {
     return rc;
 }
 
-# Bare-call entry: on agnos a `var = main()` top-level runs main as a gvar-init
-# BEFORE cyrius's init-rsp capture (6.1.14), so argc()/argv() read 0/null. A bare
-# statement runs after the capture, so args resolve.
+# Bare-call entry. Through cyrius 6.1.31 a top-level `var r = main()` ran main as
+# a gvar-init, before the init-rsp capture, so argc()/argv() read 0/null on agnos;
+# a bare statement ran after it. 6.1.32 captures it first, so either form reads
+# argv now, and the bare call stays the AGNOS house form.
 fn _agnos_entry(): i64 {
     var r = main();
     syscall(SYS_EXIT, r);

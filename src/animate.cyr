@@ -438,8 +438,8 @@ fn _input_ends_with_lf(buf, ctab, n_clusters): i64 {
 # PHYSICAL rows: each line's display width, wrapped at the terminal's
 # columns. Width is UAX #11's East Asian Width, from a generated inline
 # table (ADR 0005). When the size is unknown — a
-# pipe, a pty never sized (0 x 0), agnos — the count is the v1.4.3 LF
-# count exactly, so output that is not going to a terminal is unchanged.
+# pipe, a pty never sized (0 x 0) — the count is the v1.4.3 LF count
+# exactly, so output that is not going to a terminal is unchanged.
 
 # The UAX #11 wide characters: every East Asian Width W or F range from
 # U+0080 to U+3FFFF as (lo, hi) pairs of 5 hex digits, merged across
@@ -832,12 +832,18 @@ fn _span_ri_next(buf, at, sl, open_ri): i64 {
 # The terminal's size, or 0 x 0 when stdout is not a terminal or its size
 # was never set (a fresh pty answers TIOCGWINSZ with 0 x 0). The ioctl is
 # the one tty_isatty already issues, so the syscall surface does not grow.
-# agnos: 0 x 0 — darshana's agnos arm describes the framebuffer console,
-# not `fd`, the same reason color.cyr skips tty_isatty there.
+#
+# agnos: tty_winsize there answers a file or a pipe too, with the console's
+# grid, so fd 1 has to be a terminal first. The console wraps the way the row
+# count assumes (from kernel 1.57.18): a full line leaves the wrap pending.
+# (Through v1.5.2 agnos was always 0 x 0, so a line wider than the console
+# climbed short and every frame scrolled the block, H-01's defect.)
 fn _term_size(out_rows, out_cols): i64 {
     store64(out_rows, 0);
     store64(out_cols, 0);
-    #ifndef CYRIUS_TARGET_AGNOS
+    #ifdef CYRIUS_TARGET_AGNOS
+    if (tty_isatty(STDOUT) == 0) { return 0; }
+    #endif
     var r = 0;
     var c = 0;
     if (tty_winsize(STDOUT, &r, &c) == 0) {
@@ -848,7 +854,6 @@ fn _term_size(out_rows, out_cols): i64 {
             }
         }
     }
-    #endif
     return 0;
 }
 
@@ -1112,7 +1117,7 @@ fn _open_exit_signalfd(): i64 {
     }
     return fd;
     #endif
-    # agnos: no terminal-signal generation yet (no Ctrl-C → SIGINT), and
+    # agnos: no console key raises a signal (no Ctrl-C → SIGINT), and
     # no fcntl — the stdlib's agnos fd_set_nonblocking answers -ENOSYS —
     # so the non-blocking fd the frame loop needs cannot be made there.
     # Return -1, the documented "fall back to plain exit" contract.
@@ -1184,9 +1189,9 @@ fn _close_exit_signalfd(sigfd): i64 {
 # granularity at which the loop looks up, not the frame rate. See
 # ANUENUE_TICK_MS for why that matters once -i is user-supplied.
 #
-# `remaining = 0; continue;` rather than `break`: cyrius `break` is
-# unreliable in a while loop that declares a `var` in its body
-# (CLAUDE.md), and this one declares `slice`.
+# `remaining = 0; continue;` rather than `break`: the house loop form
+# (CLAUDE.md) for a body that declares a `var`, and this one declares
+# `slice`.
 fn _frame_wait(sigfd, deadline_ns): i64 {
     var remaining = ANUENUE_FRAME_MS;
     var stop = 0;

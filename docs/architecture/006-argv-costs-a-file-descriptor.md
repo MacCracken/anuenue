@@ -1,5 +1,17 @@
 # 006 — Reading argv costs a file descriptor, and that shapes what is testable
 
+> **Fixed upstream at cyrius 6.7.21; re-measured at anuenue v1.5.3.**
+> `args_init()` and `getenv()` read the process's initial stack: no `/proc`, no
+> `open(2)`, no descriptor. Measured on cyrius 6.7.24, x86-64 Linux:
+> `prlimit --nofile=3 anuenue --color=24bit --seed 99` applies both flags and
+> exits 0, and `NO_COLOR` is seen there too. So what follows is history, what
+> cyrius ≤ 6.7.20 did. `scripts/signal-check.sh` now runs the real binary with
+> no descriptor to spare, next to the probe described below, and
+> `scripts/fault-check.sh` fails if any route opens anything. A command line is
+> still refused as unreadable in three cases: it is exactly 2 MiB long (cmdit's
+> own check), the `mmap(2)` for argv's copy fails, or the exec passed no
+> `argv[0]`, which Linux itself has filled in since 5.18.
+
 `args_init()` (stdlib `lib/args.cyr`) reads `/proc/self/cmdline` to materialise
 argv: `open(2)`, `read(2)`, `close(2)`. `main()` calls it before anything else,
 and `cmdit_parse` depends on it.
@@ -21,8 +33,10 @@ the binary silently took the default path. Observed: `--log-level=debug` produce
 *no output at all*. From v1.4.1 (cmdit 1.4.0) an `argc()` of 0 is
 `CMDIT_ERR_ARGV`, and anuenue exits **1** with `could not read the full command
 line` — loud, but still before anything after argv parsing runs. The same code
-covers a command line over 2 MiB, which `args_init` cuts at its fixed buffer.
-Both are gate 7 of `scripts/robustness-check.sh`.
+covered a command line over 2 MiB, which `args_init` cut at its fixed buffer
+until cyrius 6.7.12. The refused length is gate 7 of
+`scripts/robustness-check.sh`; the `argc()` of 0, which was there too through
+v1.5.2, is in `scripts/fault-check.sh`, where the `mmap(2)` is made to fail.
 
 That is why the 2026-05-22 audit's INFO 8 and 9 — the signalfd lifecycle and the
 signal mask — sat unmeasured from v0.8.0 through v1.2.2. The obvious experiment

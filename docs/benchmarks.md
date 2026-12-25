@@ -818,6 +818,55 @@ average about 1.7–2.2, busier than v1.5.1's run, so both binaries read about
 532 448 → **536 544 B**: `.text` +872 B crossed a page boundary, moving the
 data segment by 4 096. Non-DCE unchanged at 1 531 872 B.
 
+## v1.5.3 — cyrius 6.7.24 + dependency refresh
+
+The filter's code did not change; the compiler, the stdlib and the dependencies
+did.
+
+### Release ratchet — v1.5.2 vs v1.5.3
+
+The host was busy for the whole cut (load average about 35–45 on 16 threads), and
+`scripts/perf-bench.sh` times the wall clock, so its medians would have measured
+the neighbours. This run takes **CPU time** instead (user + system, from `wait4`),
+over the whole process, 41 runs of each binary, alternating, on 1.4 MB corpora
+shaped like the script's. ns/byte, minimum and median. Startup and `write(2)` are
+in the figure and `cat` is not subtracted, so these numbers compare with each
+other only, not with the rows of earlier releases.
+
+| Mode | corpus | v1.5.2 min | v1.5.3 min | Δ min | v1.5.2 median | v1.5.3 median |
+|---|---|---:|---:|---:|---:|---:|
+| truecolor | ascii no-LF | 25.73 | **19.56** | −24.0% | 29.03 | 21.10 |
+| | ascii w/ LFs | 36.59 | **26.97** | −26.3% | 41.10 | 31.19 |
+| | utf8 mixed | 43.18 | **31.99** | −25.9% | 49.00 | 33.95 |
+| 256 | ascii no-LF | 25.91 | **18.75** | −27.6% | 31.70 | 22.16 |
+| | ascii w/ LFs | 35.99 | **27.45** | −23.7% | 42.39 | 31.61 |
+| | utf8 mixed | 38.87 | **23.96** | −38.4% | 47.37 | 33.19 |
+| 16 | ascii no-LF | 25.84 | **16.97** | −34.3% | 30.23 | 21.02 |
+| | ascii w/ LFs | 35.71 | **26.59** | −25.5% | 39.24 | 29.42 |
+| | utf8 mixed | 41.25 | **27.85** | −32.5% | 47.40 | 32.65 |
+| MONO | ascii no-LF | 1.44 | **1.25** | −12.9% | 1.63 | 1.43 |
+| | ascii w/ LFs | 1.38 | **1.18** | −14.2% | 1.49 | 1.32 |
+| | utf8 mixed | 1.32 | **1.19** | −9.4% | 1.51 | 1.36 |
+
+**Faster in every row**, by the minimum and by the median. A second set of 41
+alternating runs, on corpora made as the script makes them and at a load average
+of about 45–55, was faster in every row too, by other amounts. Δ min, in the order
+of the rows above: truecolor −28.9 / −21.5 / −30.0 %, 256 −27.4 / −23.5 / −30.6 %, 16
+−31.0 / −21.1 / −29.5 %, MONO −8.7 / −4.9 / −9.9 %. So read these as ranges:
+21–38 % less in the colour modes, 5–14 % less in MONO. Re-run
+`scripts/perf-bench.sh` on a quiet host at the next cut for a figure the trend
+below can hold. The micro rows of `tests/anuenue.bcyr` time the wall clock too and
+moved by up to ten times between runs here, so none is recorded.
+
+### Binary
+
+536 544 → **112 912 B**, all of it the toolchain, in three steps: −283 344 B at
+cyrius 6.7.19, whose `bayan` no longer includes the Unicode tables; −51 192 B at
+6.7.20 (smaller code, zeroed globals out of the file); −93 200 B at 6.7.21, which
+drops the string literals only dead code reads. 6.7.23 adds 4 104 B: `.text`
+crosses a page. One row per release is in the CHANGELOG. Non-DCE
+1 531 872 → 817 880 B.
+
 ## Trend
 
 | Release | Per-byte ASCII (ns) | hsv_rainbow (ns) | tty_fg_rgb_buf (ns) | Binary (B) | Notes |
@@ -851,7 +900,8 @@ data segment by 4 096. Non-DCE unchanged at 1 531 872 B.
 | v1.4.5  | 15.43¤              | 8§               | 22§                 | 235 848      | input colour codes stripped on the colour routes; flat by design |
 | v1.5.0  | 15.16¤              | 8§               | 22§                 | 248 288      | no-colour spans: ASCII flat, utf8 +1.4–2.4%, MONO 0.25 → 0.55 |
 | v1.5.1  | 15.16¤              | 8§               | 22§                 | 532 448      | cyrius 6.7.18 + dep refresh: flat in all four modes; +307 KB of Unicode tables DCE keeps |
-| **v1.5.2** | **15.42**¤       | 8§               | 22§                 | **536 544**  | **V-11: the routes agree on an extender's phase; flat (a busier host — see § v1.5.2)** |
+| v1.5.2  | 15.42¤              | 8§               | 22§                 | 536 544      | V-11: the routes agree on an extender's phase; flat (a busier host — see § v1.5.2) |
+| **v1.5.3** | —                | —                | —                   | **112 912**  | **cyrius 6.7.24 + dep refresh: 21–38 % less CPU time in the colour modes (busy host, CPU time — see § v1.5.3)** |
 
 \* v0.3.0 added flag-parsing at startup but the filter hot path
 was unchanged; per-byte cost stayed flat.

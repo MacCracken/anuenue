@@ -17,11 +17,13 @@
 #
 #   1. SIG_BLOCK rollback when signalfd(2) fails. Closes INFO 8 + 9
 #      from the 2026-05-22 audit, which sat unmeasured for three
-#      minors because the obvious way to test them does not work —
+#      minors because the obvious way to test them did not work then —
 #      see tests/probes/sigmask-probe.cyr. v1.4.0: a signal blocked
 #      BEFORE animation (SIGHUP, in the probe's `preblocked` case)
 #      must still be blocked after the rollback — the v1.3.6
-#      hand-rolled open unblocked the whole mask.
+#      hand-rolled open unblocked the whole mask. v1.5.3: the real
+#      binary takes the same path, which it could not reach while argv
+#      cost a descriptor: it warns, animates, and SIGTERM still ends it.
 #   2. The success path: the mask IS blocked (the probe must be able
 #      to tell the two apart, or gate 1 proves nothing), the fd is
 #      close-on-exec and non-blocking (v1.4.0), and the close gives
@@ -113,7 +115,9 @@ else
     failout=$(prlimit --nofile=3 "$WORK/sigprobe" 2>/dev/null || true)
     fd_bad=$(probe_field "$failout" plain fd)
     bits_bad=$(probe_field "$failout" plain exit_bits_blocked)
-    if [ "${fd_bad:-0}" -ge 0 ] 2>/dev/null; then
+    if [ -z "$fd_bad" ]; then
+        bad "the probe reported nothing under --nofile=3: '$failout'"
+    elif [ "$fd_bad" -ge 0 ]; then
         skip "signalfd(2) still succeeded under --nofile=3 — cannot force the failure here"
     else
         if [ "${bits_bad:-1}" -eq 0 ]; then
@@ -132,6 +136,36 @@ else
         else
             bad "failure path unblocked a signal it never blocked: exit_bits_blocked=${bits_pre:-?} (want 1) — $failout"
         fi
+    fi
+
+    # The real binary on the same path (v1.5.3). Through v1.5.2 it could
+    # not get here: argv itself needed the descriptor (architecture 006).
+    set +e
+    timeout 20 prlimit --nofile=3 "$BIN" -a -d 1 -i 200 --color=16 --log-level=warn \
+        < "$WORK/in.txt" > "$WORK/nofd.out" 2> "$WORK/nofd.err"
+    rc=$?
+    set -e
+    if [ "$rc" -eq 0 ] && [ -s "$WORK/nofd.out" ] \
+        && grep -q 'signalfd unavailable' "$WORK/nofd.err"; then
+        ok "the binary with no descriptor to spare: animates, exit 0, 'signalfd unavailable'"
+    else
+        bad "the binary under --nofile=3: rc=$rc, $(wc -c < "$WORK/nofd.out") bytes, stderr '$(head -c 160 "$WORK/nofd.err")'"
+    fi
+    # TERM after 1 s, KILL 3 s later. 143 is the signal's default action,
+    # so the mask was rolled back; 137 is a process only SIGKILL could end.
+    # With a signalfd the same TERM is drained and the exit code is 0.
+    set +e
+    timeout --preserve-status -k 3 1 prlimit --nofile=3 "$BIN" -a -d 0 --color=16 \
+        < "$WORK/in.txt" > /dev/null 2>&1
+    rc=$?
+    timeout --preserve-status -k 3 1 "$BIN" -a -d 0 --color=16 \
+        < "$WORK/in.txt" > /dev/null 2>&1
+    rc2=$?
+    set -e
+    if [ "$rc" -eq 143 ] && [ "$rc2" -eq 0 ]; then
+        ok "without a signalfd SIGTERM still ends the animation (143); with one it exits 0"
+    else
+        bad "SIGTERM during animation: $rc without a signalfd (want 143), $rc2 with one (want 0)"
     fi
 fi
 
