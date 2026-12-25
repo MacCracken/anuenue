@@ -62,6 +62,23 @@ skip() { echo "  SKIP: $1"; }
 
 printf 'AGNOS\n' > "$WORK/in.txt"
 
+# Run a command, send it SIGTERM after 1 s and SIGKILL 3 s later if it is
+# still there. Returns its exit status as the shell gives it, 128+n for a
+# signal. `timeout --preserve-status -k 3 1` is not used for this: with -k
+# the uutils one of Ubuntu 26.04 returns the bare signal number, 15.
+term_status() {
+    "$@" < "$WORK/in.txt" > /dev/null 2>&1 &
+    TPID=$!
+    sleep 1
+    kill -TERM "$TPID" 2>/dev/null
+    ( sleep 3; kill -KILL "$TPID" ) > /dev/null 2>&1 &
+    KPID=$!
+    wait "$TPID"
+    TRC=$?
+    kill "$KPID" 2>/dev/null
+    return "$TRC"
+}
+
 # --- gates 1 + 2: the signal mask -----------------------------------
 echo "[signal-check] signal mask across the exit signalfd's open and close"
 
@@ -155,11 +172,9 @@ else
     # so the mask was rolled back; 137 is a process only SIGKILL could end.
     # With a signalfd the same TERM is drained and the exit code is 0.
     set +e
-    timeout --preserve-status -k 3 1 prlimit --nofile=3 "$BIN" -a -d 0 --color=16 \
-        < "$WORK/in.txt" > /dev/null 2>&1
+    term_status prlimit --nofile=3 "$BIN" -a -d 0 --color=16
     rc=$?
-    timeout --preserve-status -k 3 1 "$BIN" -a -d 0 --color=16 \
-        < "$WORK/in.txt" > /dev/null 2>&1
+    term_status "$BIN" -a -d 0 --color=16
     rc2=$?
     set -e
     if [ "$rc" -eq 143 ] && [ "$rc2" -eq 0 ]; then
